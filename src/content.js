@@ -1,10 +1,12 @@
 // Opens the gallery when a Google Images result is clicked.
+// If anything goes wrong, the click goes to Google as if the extension were not there.
 (() => {
-  const { Gallery, Results, CARD, cards } = globalThis.ISG;
+  const { config, Gallery, Results, cards, cardAt, health } = globalThis.ISG;
   let enabled = true;
   let gallery = null;
   let results = null;
   let resultsKey = '';
+  let letGoogleHandle = false;
 
   chrome.storage.local.get({ enabled: true }).then((s) => { enabled = s.enabled; });
   chrome.storage.onChanged.addListener((changes) => {
@@ -12,16 +14,8 @@
   });
 
   function isImageSearch() {
-    const p = new URLSearchParams(location.search);
-    return p.get('udm') === '2' || p.get('tbm') === 'isch';
-  }
-
-  // The card, if the event is on its picture. Titles, links and the save button are left alone.
-  function cardFrom(event) {
-    if (!enabled || !isImageSearch() || !(event.target instanceof Element)) return null;
-    if (!event.target.closest('[data-img-wrapper]')) return null;
-    const card = event.target.closest(CARD);
-    return card && !card.closest('c-wiz') ? card : null;
+    const params = new URLSearchParams(location.search);
+    return config.imageSearchParams.some(([name, value]) => params.get(name) === value);
   }
 
   function open(card) {
@@ -30,26 +24,45 @@
       results = new Results();
       resultsKey = key;
     }
-    const index = results.indexOf(card.dataset.docid);
+    const index = results.indexOf(card.id);
     if (index < 0) return false;
-    gallery ??= new Gallery({ onClose: reveal });
+    gallery ??= new Gallery({ onClose: reveal, openInGoogle });
     gallery.open(results, index);
     return true;
   }
 
+  const buttonOf = ({ node, img }) => node.querySelector('[role="button"]') || img.closest('[role="button"], a, button') || img;
+
   // After closing, bring the last viewed result into view.
   function reveal(id) {
-    const card = cards().find((c) => c.dataset.docid === id);
-    card?.scrollIntoView({ block: 'center' });
-    card?.querySelector('[role="button"]')?.focus({ preventScroll: true });
+    const card = cards().find((c) => c.id === id);
+    if (!card) return;
+    card.img.scrollIntoView({ block: 'center' });
+    buttonOf(card).focus({ preventScroll: true });
+  }
+
+  // Closes the gallery and shows the image in Google's own panel. False if it is not on the page.
+  function openInGoogle(id) {
+    const card = cards().find((c) => c.id === id);
+    if (!card) return false;
+    gallery.close();
+    letGoogleHandle = true;
+    try { buttonOf(card).click(); } finally { letGoogleHandle = false; }
+    return true;
   }
 
   function intercept(event) {
-    const card = cardFrom(event);
-    if (card && open(card)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
+    if (!enabled || letGoogleHandle || !isImageSearch()) return;
+    try {
+      const card = cardAt(event);
+      if (!card || !open(card)) return;
+    } catch (err) {
+      console.warn('[Image Search Gallery] Could not open; leaving the click to Google.', err);
+      try { gallery?.close(); } catch { /* nothing more to undo */ }
+      return;
     }
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 
   window.addEventListener('click', (e) => {
@@ -58,4 +71,13 @@
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !gallery?.isOpen) intercept(e);
   }, true);
+
+  // Once the page has settled, check that its format is still understood.
+  window.addEventListener('load', () => setTimeout(() => {
+    if (!isImageSearch()) return;
+    const report = health();
+    if (report.ok && report.foundBy !== 'fallback') return;
+    console.warn('[Image Search Gallery] Google may have changed its page format.', JSON.stringify(report));
+    if (!report.ok) chrome.runtime.sendMessage({ type: 'unrecognised-page' });
+  }, 1500));
 })();

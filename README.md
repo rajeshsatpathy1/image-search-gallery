@@ -29,6 +29,7 @@ image it moves through that related set only, and stops at both ends.
 
 ## How it works
 
+- `src/google-config.js` holds every assumption about Google's pages.
 - `src/parser.js` reads full-size image links from the data Google embeds in its pages.
 - `src/source.js` loads further result pages and related images from Google.
 - `src/gallery.js` is the viewer. `src/content.js` opens it on click.
@@ -36,8 +37,28 @@ image it moves through that related set only, and stops at both ends.
 There is no build step, no tracking, and no server. The only permission is `storage`, for the
 on/off switch. Full-size images load directly from the sites that host them.
 
-Google does not document its page format, so a change on their side can break this.
-`src/parser.js` is the first place to look.
+## When Google changes something
+
+Google does not document its page format and changes it every year or so. The extension is
+built so that a change costs a feature at most, never the page: a click it cannot handle
+goes to Google as usual.
+
+| What changed before | What happens here if it happens again |
+| --- | --- |
+| Class and attribute names (often) | Handled: results are recognised by matching pictures to the page's data |
+| Where the image data sits, and its layout (February 2020) | Mostly handled: the data is found by its shape, not its place. A completely new format needs a fix in `src/parser.js` |
+| The address of image search (`tbm=isch` became `udm=2`) | Quick fix: one line in `imageSearchParams` |
+| Trusted Types rules against injected HTML (2021) | Not affected: no HTML strings are used |
+| Paging parameters (`num=100` dropped in 2025) | The gallery stops at the images already on the page. Quick fix: `resultsUrl` |
+| Country domains merged into google.com (2025) | Not affected. A new domain needs a line in `manifest.json` |
+| The related images request (undocumented) | The panel offers Google's own instead. Quick fix: `relatedUrl` |
+
+Quick fixes all go in `src/google-config.js`. After an edit, press the reload icon on
+`chrome://extensions`.
+
+**How to tell:** a **!** on the toolbar icon means the page was not understood. The page's
+console (F12) then has a line starting `[Image Search Gallery]` that says which part failed:
+`results` is the markup, `fullSizeLinks` is the data.
 
 ## Tests
 

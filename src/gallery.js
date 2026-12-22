@@ -17,8 +17,9 @@
   }
 
   class Gallery {
-    constructor({ onClose }) {
+    constructor({ onClose, openInGoogle }) {
       this.onClose = onClose;
+      this.openInGoogle = openInGoogle;
       this.isOpen = false;
       this.build();
       for (const type of ['keydown', 'keyup', 'keypress']) {
@@ -181,10 +182,13 @@
         if (this.token !== token) return;
       }
       if (item.full) this.updateBar();
-      const ok = Boolean(item.full) && await this.fetchImage(item.full);
+      const loaded = Boolean(item.full) && await this.fetchImage(item.full);
       if (this.token !== token) return;
       this.loadingEl.hidden = true;
-      if (ok) {
+      if (loaded) {
+        // The file itself is the authority on its size.
+        if (loaded.width) Object.assign(item, loaded);
+        this.updateBar();
         this.img.src = item.full;
         this.layout();
       } else {
@@ -197,9 +201,9 @@
       return new Promise((resolve) => {
         const img = new Image();
         const timeout = setTimeout(() => resolve(false), 20000);
-        const finish = (ok) => { clearTimeout(timeout); resolve(ok); };
+        const finish = (result) => { clearTimeout(timeout); resolve(result); };
         img.referrerPolicy = 'no-referrer';
-        img.onload = () => finish(true);
+        img.onload = () => finish({ width: img.naturalWidth, height: img.naturalHeight });
         img.onerror = () => finish(false);
         img.src = url;
       });
@@ -279,8 +283,12 @@
       try { items = await related(item); } catch { /* reported below */ }
       if (this.panelRequest !== request || !this.isOpen || this.current !== item) return;
       if (!items?.length) {
-        const textContent = items ? 'Google has no related images for this one.' : 'Could not load related images. Press R twice to retry.';
-        this.grid.replaceChildren(el('div', { className: 'message', textContent }));
+        const textContent = items ? 'No related images found for this one.' : 'Could not load related images.';
+        const inGoogle = el('button', {
+          type: 'button', className: 'text', textContent: 'Try Google’s own panel',
+          onclick: () => this.openInGoogle(item.id) || this.note('This image is not on the page behind the gallery'),
+        });
+        this.grid.replaceChildren(el('div', { className: 'message', textContent }), ...(this.inResults ? [inGoogle] : []));
         return;
       }
       this.fillGrid(items, (index) => {

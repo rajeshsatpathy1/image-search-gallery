@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
+require('../src/google-config.js');
 require('../src/parser.js');
 const { parseRecords } = globalThis.ISG;
 
@@ -32,7 +33,7 @@ test('reads records escaped inside a JS string, with quotes in the title', () =>
 });
 
 test('keeps order, drops duplicates, and does not borrow the next record\'s title', () => {
-  const a = record('AAAAAAAAAAAAAA', 'A').replace('"2003"', '"9999"');
+  const a = record('AAAAAAAAAAAAAA', 'A').replace(/\{"2000".*\}/, 'null');
   const b = record('BBBBBBBBBBBBBB', 'B');
   const out = parseRecords([a, b, a].join(','));
   assert.deepStrictEqual(out.map((r) => [r.id, r.title]), [['AAAAAAAAAAAAAA', ''], ['BBBBBBBBBBBBBB', 'B']]);
@@ -46,4 +47,14 @@ test('ignores non-http images and unrelated text', () => {
 test('reads details of recent images, which carry an age', () => {
   const [r] = parseRecords(record('AAAAAAAAAAAAAA', 'New').replace('"2003":[null', '"2003":["a day ago"'));
   assert.deepStrictEqual([r.title, r.docid], ['New', 'docid123456789']);
+});
+
+test('still reads images when the record layout changes', () => {
+  const changed = record('AAAAAAAAAAAAAA', 'A cabin')
+    .replace('[0,"AAAAAAAAAAAAAA",', '{"k":7,"v":["AAAAAAAAAAAAAA",true,')
+    .replace('"2003":[null', '"3107":[null');
+  const [r] = parseRecords(changed);
+  assert.deepStrictEqual(
+    [r.id, r.full, r.pageUrl, r.title],
+    ['AAAAAAAAAAAAAA', 'https://img.example.com/a.jpg?x=1&y=2', 'https://www.example.com/page', 'A cabin']);
 });

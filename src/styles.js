@@ -50,6 +50,7 @@ button:disabled { opacity: .25; cursor: default; }
 .panel-title { flex: 1; font-weight: 600; min-width: 0; }
 .grid { columns: 2; column-gap: 8px; }
 .grid button { display: block; width: 100%; height: auto; padding: 0; margin: 0 0 8px; overflow: hidden; break-inside: avoid; }
+.grid button.text { padding: 10px; }
 .grid img { display: block; width: 100%; height: auto; }
 .grid button[aria-current="true"] { outline: 3px solid #8ab4f8; outline-offset: 0; }
 .grid button[aria-current="true"] img { opacity: .75; }

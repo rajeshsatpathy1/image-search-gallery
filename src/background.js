@@ -17,3 +17,11 @@ chrome.action.onClicked.addListener(async () => {
 const repaint = async () => paint(await isEnabled());
 chrome.runtime.onInstalled.addListener(repaint);
 chrome.runtime.onStartup.addListener(repaint);
+
+// A page the extension could not make sense of gets a "!" on the icon, in that tab only.
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message.type !== 'unrecognised-page' || !sender.tab) return;
+  const tabId = sender.tab.id;
+  chrome.action.setBadgeText({ tabId, text: '!' });
+  chrome.action.setTitle({ tabId, title: 'Image Search Gallery: Google changed its page format. An update is needed.' });
+});
