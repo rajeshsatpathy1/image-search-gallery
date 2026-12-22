@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Image Search Gallery",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Browse Google Images like a photo gallery: arrow keys, zoom, slideshow, and related images on demand.",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],

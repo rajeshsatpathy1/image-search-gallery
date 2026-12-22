@@ -2,8 +2,12 @@
 //
 // `levels` is a stack. The bottom level is the search results; choosing a related
 // image pushes that related set on top, so left/right stays inside it until "Back".
+//
+// A level is { all, current, seen }: every image in it, the one on screen, and those
+// already shown. "Large only" hides small images, but never one that has been shown,
+// so the image you clicked stays put and left always leads back to where you were.
 (() => {
-  const { css, related } = globalThis.ISG;
+  const { css, related, isLarge } = globalThis.ISG;
   const MAX_ZOOM = 8;
   const MAX_UPSCALE = 1.5;
 
@@ -17,7 +21,8 @@
   }
 
   class Gallery {
-    constructor({ onClose, openInGoogle }) {
+    constructor({ onClose, openInGoogle, onLargeOnly }) {
+      this.onLargeOnly = onLargeOnly;
       this.onClose = onClose;
       this.openInGoogle = openInGoogle;
       this.isOpen = false;
@@ -29,9 +34,26 @@
     }
 
     get level() { return this.levels.at(-1); }
-    get items() { return this.level.items; }
-    get current() { return this.items[this.level.index]; }
+    get current() { return this.level.current; }
     get inResults() { return this.levels.length === 1; }
+    // The list of result pages that left/right is drawing from.
+    get pages() { return this.largeOnly ? this.results.large : this.results.all; }
+
+    // The images left/right moves through.
+    get items() {
+      const { all, seen } = this.level;
+      return this.largeOnly ? all.filter((i) => isLarge(i) || seen.has(i)) : all;
+    }
+
+    pushLevel(all, current) {
+      this.levels.push({ all, current, seen: new Set([current]) });
+    }
+
+    goTo(item) {
+      this.level.current = item;
+      this.level.seen.add(item);
+      this.show();
+    }
 
     build() {
       const button = (text, title, onclick, className = '') =>
@@ -46,6 +68,7 @@
         ...[3, 5, 10].map((s) => el('option', { value: String(s), textContent: `${s}s` })));
       this.speed.value = '5';
       this.speed.onchange = () => this.schedule();
+      this.largeBtn = button('Large only', 'Show only images of 2 megapixels or more (L)', () => this.setLargeOnly(!this.largeOnly), 'wide');
       this.relatedBtn = button('Related', 'Related images (R)', () => this.togglePanel());
       this.visit = el('a', { className: 'btn', textContent: 'Visit', title: 'Open the source page (V)', target: '_blank', rel: 'noopener noreferrer' });
       const closeBtn = button('✕', 'Close (Esc)', () => this.close());
@@ -69,7 +92,7 @@
       this.root = el('div', { className: 'root', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Image gallery', tabIndex: -1, hidden: true },
         el('div', { className: 'bar' }, this.backBtn,
           el('div', { className: 'info' }, this.titleEl, this.siteEl),
-          this.countEl, this.playBtn, this.speed, this.relatedBtn, this.visit, closeBtn),
+          this.countEl, this.playBtn, this.speed, this.largeBtn, this.relatedBtn, this.visit, closeBtn),
         this.stage, this.panel);
       // Mouse clicks must not leave focus on a button, or Space would press it again.
       this.root.addEventListener('mousedown', (e) => { if (e.target.closest('button, a')) e.preventDefault(); });
@@ -84,9 +107,11 @@
       this.bindZoom();
     }
 
-    open(results, index) {
+    open(results, item, largeOnly) {
       this.results = results;
-      this.levels = [{ items: results.items, index }];
+      this.levels = [];
+      this.pushLevel(results.items, item);
+      this.largeOnly = largeOnly;
       this.deeper = false;
       this.isOpen = true;
       document.documentElement.append(this.host);
@@ -109,31 +134,47 @@
       this.host.remove();
       document.body.inert = false;
       document.documentElement.style.overflow = this.overflow;
-      const { items, index } = this.levels[0];
-      this.onClose(items[index].id);
+      this.onClose(this.levels[0].current.id);
     }
 
     // ---- moving around ----
 
     async step(delta) {
       const level = this.level;
-      const target = level.index + delta;
-      if (target < 0) return this.note('This is the first image');
-      if (target >= level.items.length) {
-        if (this.inResults && !this.results.done) {
+      const from = level.current;
+      const neighbour = () => {
+        const { items } = this;
+        return items[items.indexOf(from) + delta];
+      };
+      if (!neighbour() && delta > 0 && this.inResults) {
+        const { pages } = this;
+        // With "Large only" a page may hold nothing to show, so look a little further.
+        for (let tries = 0; !neighbour() && !pages.done && tries < 5; tries++) {
           this.loadingEl.hidden = false;
-          await this.results.loadMore().catch(() => {});
+          await this.results.loadMore(pages).catch(() => {});
           // The user may have moved on while the page loaded.
-          if (!this.isOpen || this.level !== level || level.index !== target - 1) return;
+          if (!this.isOpen || this.level !== level || level.current !== from || this.pages !== pages) return;
           this.loadingEl.hidden = true;
         }
-        if (target >= level.items.length) {
-          this.setPlaying(false);
-          return this.note(this.inResults ? 'End of results' : 'End of related images');
-        }
       }
-      level.index = target;
-      this.show();
+      const next = neighbour();
+      if (next) return this.goTo(next);
+      if (delta < 0) return this.note('This is the first image');
+      this.setPlaying(false);
+      this.updateBar();
+      const what = this.inResults ? 'results' : 'related images';
+      this.note(this.largeOnly ? `No more large ${what}` : `End of ${what}`);
+    }
+
+    setLargeOnly(on) {
+      this.largeOnly = on;
+      // Start afresh from the image on screen.
+      for (const level of this.levels) level.seen = new Set([level.current]);
+      this.onLargeOnly(on);
+      this.updateBar();
+      this.preload();
+      if (this.panelOpen) this.renderPanel();
+      this.note(on ? 'Showing large images only' : 'Showing all sizes');
     }
 
     back() {
@@ -159,26 +200,29 @@
     }
 
     updateBar() {
-      const { index } = this.level;
+      const { items } = this;
       const item = this.current;
-      const more = this.inResults && !this.results.done;
+      const index = items.indexOf(item);
+      const more = this.inResults && !this.pages.done;
+      this.largeBtn.setAttribute('aria-pressed', String(this.largeOnly));
       this.titleEl.textContent = item.title || item.site || 'Untitled';
       this.siteEl.textContent = [item.site, item.full && `${item.width} × ${item.height}`].filter(Boolean).join(' · ');
-      this.countEl.textContent = `${this.inResults ? '' : 'Related '}${index + 1} / ${this.items.length}${more ? '+' : ''}`;
+      this.countEl.textContent = `${this.inResults ? '' : 'Related '}${index + 1} / ${items.length}${more ? '+' : ''}`;
       this.visit.hidden = !item.pageUrl;
       if (item.pageUrl) this.visit.href = item.pageUrl;
       this.backBtn.hidden = this.inResults;
       this.backBtn.textContent = this.levels.length > 2 ? '← Back' : '← Results';
       this.prevBtn.disabled = index === 0;
-      this.nextBtn.disabled = !more && index === this.items.length - 1;
+      this.nextBtn.disabled = !more && index === items.length - 1;
     }
 
     async loadFull(item, token) {
       this.loadingEl.hidden = false;
       // Results that Google added while scrolling have no full-size link until their page is read.
       const pageLimit = Math.ceil(this.results.items.length / 90) + 1;
-      while (!item.full && !this.results.done && this.results.page < pageLimit) {
-        await this.results.loadMore().catch(() => {});
+      const { all } = this.results;
+      while (!item.full && !all.done && all.nextPage <= pageLimit) {
+        await this.results.loadMore(all).catch(() => {});
         if (this.token !== token) return;
       }
       if (item.full) this.updateBar();
@@ -210,16 +254,17 @@
     }
 
     preload() {
-      const { index } = this.level;
+      const { items, pages } = this;
+      const index = items.indexOf(this.current);
       for (const i of [index + 1, index + 2, index - 1]) {
-        const item = this.items[i];
+        const item = items[i];
         if (item?.full && !item.preloaded) {
           item.preloaded = true;
           this.fetchImage(item.full);
         }
       }
-      if (this.inResults && !this.results.done && index >= this.items.length - 10) {
-        this.results.loadMore().catch(() => {}).then(() => this.isOpen && this.updateBar());
+      if (this.inResults && !pages.done && index >= items.length - 10) {
+        this.results.loadMore(pages).catch(() => {}).then(() => this.isOpen && this.updateBar());
       }
     }
 
@@ -270,8 +315,7 @@
       const follows = this.inResults || this.deeper;
       this.moreBtn.hidden = follows;
       this.panelTitle.textContent = follows ? 'Related images' : 'Browsing related images';
-      const level = this.level;
-      if (!follows) return this.fillGrid(level.items, (i) => { level.index = i; this.show(); }, level.index);
+      if (!follows) return this.fillGrid(this.items, (item) => this.goTo(item), this.current);
 
       const request = this.panelRequest = {};
       const item = this.current;
@@ -282,6 +326,13 @@
       let items = null;
       try { items = await related(item); } catch { /* reported below */ }
       if (this.panelRequest !== request || !this.isOpen || this.current !== item) return;
+      const shown = this.largeOnly ? items?.filter(isLarge) : items;
+      if (items?.length && !shown.length) {
+        this.grid.replaceChildren(
+          el('div', { className: 'message', textContent: 'None of the related images are large.' }),
+          el('button', { type: 'button', className: 'text', textContent: 'Show all sizes', onclick: () => this.setLargeOnly(false) }));
+        return;
+      }
       if (!items?.length) {
         const textContent = items ? 'No related images found for this one.' : 'Could not load related images.';
         const inGoogle = el('button', {
@@ -291,26 +342,27 @@
         this.grid.replaceChildren(el('div', { className: 'message', textContent }), ...(this.inResults ? [inGoogle] : []));
         return;
       }
-      this.fillGrid(items, (index) => {
-        this.levels.push({ items, index });
+      this.fillGrid(shown, (chosen) => {
+        this.pushLevel(items, chosen);
         this.deeper = false;
         this.show();
       });
     }
 
-    fillGrid(items, choose, current = -1) {
+    fillGrid(items, choose, current) {
       this.panelRequest = null;
-      if (this.gridItems !== items || !this.grid.querySelector('button')) {
+      const same = this.gridItems?.length === items.length && items.every((item, i) => item === this.gridItems[i]);
+      if (!same || !this.grid.querySelector('button:not(.text)')) {
         this.panel.scrollTop = 0;
         this.grid.replaceChildren(...items.map((item) => el('button', { type: 'button', title: item.title },
           el('img', { src: item.thumb, alt: item.title, width: item.width, height: item.height }))));
         this.gridItems = items;
       }
       [...this.grid.children].forEach((b, i) => {
-        b.onclick = () => choose(i);
-        b.setAttribute('aria-current', String(i === current));
+        b.onclick = () => choose(items[i]);
+        b.setAttribute('aria-current', String(items[i] === current));
       });
-      this.grid.children[current]?.scrollIntoView({ block: 'nearest' });
+      this.grid.children[items.indexOf(current)]?.scrollIntoView({ block: 'nearest' });
     }
 
     // ---- sizing, zoom and pan ----
@@ -393,6 +445,7 @@
         ArrowLeft: () => this.step(-1),
         ArrowRight: () => this.step(1),
         ' ': () => this.setPlaying(!this.playing),
+        l: () => this.setLargeOnly(!this.largeOnly),
         r: () => this.togglePanel(),
         m: () => this.digDeeper(),
         v: () => !this.visit.hidden && this.visit.click(),

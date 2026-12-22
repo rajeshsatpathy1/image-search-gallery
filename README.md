@@ -17,6 +17,7 @@ Click the toolbar icon to turn the gallery off or on. Ctrl-click still does what
 | --- | --- |
 | ← / → | Previous / next image |
 | R | Show or hide related images |
+| L | Large images only (2 megapixels or more), on or off |
 | M | Images related to the one on screen, from inside a related set |
 | Backspace | Leave the related set, back to where you were |
 | Space | Start or pause the slideshow |
@@ -27,6 +28,10 @@ Click the toolbar icon to turn the gallery off or on. Ctrl-click still does what
 ← / → moves through the search results, loading more as you go. After you pick a related
 image it moves through that related set only, and stops at both ends.
 
+**Large only** hides smaller search results and related images, and asks Google for more large
+ones. The choice is remembered. An image you click always opens, whatever its size. To change
+the limit, edit `largePixels` in `src/google-config.js`.
+
 ## How it works
 
 - `src/google-config.js` holds every assumption about Google's pages.
@@ -35,7 +40,7 @@ image it moves through that related set only, and stops at both ends.
 - `src/gallery.js` is the viewer. `src/content.js` opens it on click.
 
 There is no build step, no tracking, and no server. The only permission is `storage`, for the
-on/off switch. Full-size images load directly from the sites that host them.
+on/off and Large only switches. Full-size images load directly from the sites that host them.
 
 ## When Google changes something
 

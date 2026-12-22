@@ -87,15 +87,16 @@
     return res.text();
   }
 
+  const isLarge = (item) => item.width * item.height >= config.largePixels;
+
   // The current search. `items` grows as further result pages are loaded.
   class Results {
     constructor() {
       this.items = [];
-      this.done = false;
-      this.page = 0;
-      this.emptyPages = 0;
       this.byId = new Map();
-      this.pending = null;
+      // Google's large-only results are a separate list of pages, read from its start.
+      this.all = { large: false, nextPage: 1, emptyPages: 0, done: false, pending: null };
+      this.large = { large: true, nextPage: 0, emptyPages: 0, done: false, pending: null };
       const known = new Map(pageRecords().map((r) => [r.id, r]));
       for (const card of cards()) this.add(merge(fromCard(card), known.get(card.id) || {}));
     }
@@ -112,26 +113,23 @@
       return true;
     }
 
-    indexOf(id) {
-      return this.items.findIndex((i) => i.id === id);
+    // `list` is this.all or this.large.
+    loadMore(list) {
+      if (list.done) return Promise.resolve();
+      list.pending ??= this.fetchPage(list).finally(() => { list.pending = null; });
+      return list.pending;
     }
 
-    loadMore() {
-      if (this.done) return Promise.resolve();
-      this.pending ??= this.fetchPage().finally(() => { this.pending = null; });
-      return this.pending;
-    }
-
-    async fetchPage() {
+    async fetchPage(list) {
       try {
-        const records = parseRecords(await getText(config.resultsUrl(this.page + 1)));
-        this.page += 1;
+        const records = parseRecords(await getText(config.resultsUrl(list.nextPage, list.large)));
+        list.nextPage += 1;
         const added = records.filter((r) => this.add(r)).length;
         // Pages overlap with what is on screen, so one page without news is not the end.
-        this.emptyPages = added ? 0 : this.emptyPages + 1;
-        if (!records.length || this.emptyPages >= 3) this.done = true;
+        list.emptyPages = added ? 0 : list.emptyPages + 1;
+        if (!records.length || list.emptyPages >= 3) list.done = true;
       } catch (err) {
-        this.done = true;
+        list.done = true;
         throw err;
       }
     }
@@ -165,5 +163,5 @@
     };
   }
 
-  Object.assign(globalThis.ISG, { Results, related, cards, cardAt, health });
+  Object.assign(globalThis.ISG, { Results, related, isLarge, cards, cardAt, health });
 })();

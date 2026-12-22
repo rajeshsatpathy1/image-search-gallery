@@ -3,14 +3,16 @@
 (() => {
   const { config, Gallery, Results, cards, cardAt, health } = globalThis.ISG;
   let enabled = true;
+  let largeOnly = false;
   let gallery = null;
   let results = null;
   let resultsKey = '';
   let letGoogleHandle = false;
 
-  chrome.storage.local.get({ enabled: true }).then((s) => { enabled = s.enabled; });
+  chrome.storage.local.get({ enabled: true, largeOnly: false }).then((s) => { ({ enabled, largeOnly } = s); });
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.enabled) enabled = changes.enabled.newValue;
+    if (changes.largeOnly) largeOnly = changes.largeOnly.newValue;
   });
 
   function isImageSearch() {
@@ -24,10 +26,14 @@
       results = new Results();
       resultsKey = key;
     }
-    const index = results.indexOf(card.id);
-    if (index < 0) return false;
-    gallery ??= new Gallery({ onClose: reveal, openInGoogle });
-    gallery.open(results, index);
+    const item = results.byId.get(card.id);
+    if (!item) return false;
+    gallery ??= new Gallery({
+      onClose: reveal,
+      openInGoogle,
+      onLargeOnly: (on) => chrome.storage.local.set({ largeOnly: on }),
+    });
+    gallery.open(results, item, largeOnly);
     return true;
   }
 

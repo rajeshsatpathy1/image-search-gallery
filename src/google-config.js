@@ -20,12 +20,20 @@ globalThis.ISG = {
     // Where Google hosts thumbnails. Used to recognise image data if its layout changes.
     thumbnailUrl: /^https:\/\/[\w.-]+\.gstatic\.com\//,
 
-    // Address of a further page of results; `page` starts at 1.
-    resultsUrl(page) {
+    // "Large only" shows images with at least this many pixels (1920 x 1080 is just over).
+    largePixels: 2_000_000,
+
+    // Address of a page of results. Page 0 is the one the search opens with.
+    // `large` asks Google for large images only, unless the search already has a size filter.
+    resultsUrl(page, large = false) {
       const url = new URL(location.href);
       url.hash = '';
       for (const p of ['ei', 'sei', 'ved', 'vet', 'sa']) url.searchParams.delete(p);
       url.searchParams.set('start', String(page * 10));
+      const filters = url.searchParams.get('tbs') || '';
+      if (large && !filters.includes('isz:')) {
+        url.searchParams.set('tbs', [filters, 'isz:l'].filter(Boolean).join(','));
+      }
       return url.href;
     },
 
